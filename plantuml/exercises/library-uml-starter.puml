@@ -27,19 +27,122 @@ abstract class Item {
   + getCatalogueNumber() : String
 }
 
-' TODO: add boxes for Book and DVD. What differs between them — a whole class,
-'       or just the value of a loan-period field?
+class ReferenceItem
 
-' TODO: reference-only items cannot be borrowed at all. Decide how to say that
-'       in the diagram: a subclass, or an interface (e.g. "Borrowable") that
-'       only some items realize?
+interface Borrowable {
+  + getLoanPeriodDays() : int
+  + isOnLoan() : boolean
+  + checkout(member : Member, date : LocalDate) : Loan
+  + enqueueHold(member : Member, time : Instant) : Hold
+}
 
-' TODO: add Member and Librarian. What do they have in common? Add the common
-'       supertype if you think one is warranted.
+class LoanableItem {
+  + getLoanPeriodDays() : int
+  + isOnLoan() : boolean
+  + checkout(member : Member, date : LocalDate) : Loan
+  + enqueueHold(member : Member, time : Instant) : Hold
+  + recordReturn() : void
+}
 
-' TODO: add whatever represents a hold, and connect it to the classes that need
-'       to know about it.
+enum LendingCategory {
+  BOOK
+  DVD
+  + getLoanPeriodDays() : int
+}
+note right of LendingCategory
+  BOOK allows 21 days.
+  DVD allows 7 days.
+end note
 
-' TODO: add the arrows between all of your types.
+class Library {
+  + login(memberNumber : String) : Member
+  + checkout(member : Member, catalogueNumber : String, date : LocalDate) : Loan
+  + placeHold(member : Member, catalogueNumber : String, time : Instant) : Hold
+  ~ addItem(item : Item) : void
+  - findItem(catalogueNumber : String) : Item
+}
+
+class Member {
+  - memberNumber : String
+  - lateFee : BigDecimal
+  + getLateFee() : BigDecimal
+  ~ clearLateFee() : void
+}
+
+class Librarian {
+  + addItem(library : Library, item : Item) : void
+  + waiveLateFee(member : Member) : void
+}
+
+class Loan {
+  - checkedOutOn : LocalDate
+  - dueOn : LocalDate
+}
+
+class Hold {
+  - placedAt : Instant
+}
+
+Item <|-- ReferenceItem
+Item <|-- LoanableItem
+Borrowable <|.. LoanableItem
+LoanableItem --> "1" LendingCategory : category
+Library "1" --> "0..*" Item : catalogue
+Library "1" --> "0..*" Member : registered members
+Librarian ..> Library : adds items
+Librarian ..> Member : waives fees
+LoanableItem "1" *-- "0..1" Loan : active loan
+LoanableItem "1" *-- "0..*" Hold : hold queue {ordered}
+Loan "0..*" --> "1" Member : borrower
+Hold "0..*" --> "1" Member : requester
+
+/'
+Question 1. Noun–verb analysis
+
+Library, Item, Member, Librarian, Loan, and Hold become classes. Library
+maintains the catalogue and member registry. Loan records a borrower and dates.
+Hold records the requesting member and the time of the request.
+
+Title and catalogue number describe Item. Member number and late fee describe
+Member. The catalogue is the Library's collection indexed by catalogue number.
+Book and DVD are lending categories with different durations. Three weeks
+and one week are values of that duration. Reference-only items share the
+Item identity fields through inheritance. LoanableItem also inherits those
+fields and implements Borrowable. Member has account state and Librarian
+performs staff operations, so the two roles are separate classes.
+
+"Borrow items" is coordinated by Library.checkout. It looks up the item and
+delegates to Borrowable.checkout, which checks eligibility and availability
+and creates the Loan. "Log in with a member number" belongs to Library.login,
+which looks up the member in its registry. "Place a hold on an item currently
+on loan" belongs to Library.placeHold and Borrowable.enqueueHold.
+"Add new items to the catalogue" belongs to Librarian.addItem, which asks
+Library.addItem to enforce unique catalogue numbers. "Waive a member's late
+fee" belongs to Librarian.waiveLateFee, which tells Member to clear the balance.
+
+Question 2. Scenario walk-through
+
+The initial design had a loan period and a Hold class. The first walkthrough
+revealed two missing responsibilities. Add the active Loan association so an
+item can tell whether it is checked out. Add the ordered hold queue so requests
+are retained and can be found from the item.
+
+1. The requesting Member signs in. Library.login looks up the registered Member.
+2. The Member supplies the catalogue number. Library.placeHold finds the Item
+   in the catalogue and checks that it implements Borrowable.
+3. Library calls enqueueHold. LoanableItem checks for an active Loan and
+   rejects the request if the item is currently available.
+4. LoanableItem creates a Hold for the Member, appends it to the item's queue,
+   and returns the recorded Hold to Library for confirmation.
+5. When the borrower returns the item, LoanableItem.recordReturn clears the
+   active Loan. The item still owns the queue and can find its first request.
+
+LoanableItem can answer isOnLoan directly from its optional active Loan.
+This keeps the check close to checkout and hold operations. Library could
+instead maintain an index of active loans by catalogue number. That makes
+library-wide queries convenient, with the cost of routing checkout, return,
+and hold checks through the library. This model chooses the item as the
+source of truth for current loan status.
+'/
 
 @enduml
